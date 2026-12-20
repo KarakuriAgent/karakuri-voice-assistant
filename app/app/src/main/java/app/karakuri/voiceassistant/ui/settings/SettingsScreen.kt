@@ -1517,8 +1517,8 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Android ツールを Karakuri に公開 (Phase 2)", color = Color.White, fontSize = 13.sp)
-                        Text("アプリに登録された Android ツールを MCP 経由で実行可能にします（現在登録ツールなし）", color = Color(0x88FFFFFF), fontSize = 11.sp)
+                        Text("Android ツールを Bot に渡す", color = Color.White, fontSize = 13.sp)
+                        Text("アプリの Android ツールを、Karakuri のプラグイン経由で Bot が使えるようにします（今はまだツールがありません。スマホへの知らせ・端末の状態は、オフでもプラグインが Bot に渡します）", color = Color(0x88FFFFFF), fontSize = 11.sp)
                     }
                     Switch(
                         checked = settings.companionToolsEnabled,
