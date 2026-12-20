@@ -1,0 +1,15 @@
+# Android
+app/.gradle/
+app/build/
+app/app/build/
+app/app/.cxx/
+app/local.properties
+app/keystore.properties
+*.keystore
+*.jks
+keystore.properties
+
+# Karakuri plugin
+plugin/node_modules/
+
+.DS_Store

@@ -1,0 +1,12 @@
+{
+  "id": "voice-assistant",
+  "name": "音声アシスタント",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "description": "音声アシスタントのアプリ（Android）とつなぎます。Bot の返信や承認待ちをアプリへ届けて読み上げ、アプリの道具を Bot に渡します",
+  "entry": "./src/index.ts",
+  "capabilities": ["tools", "storage", "http", "ui", "events:read"],
+  "ui": {
+    "settingsTab": { "label": "音声アシスタント", "kind": "parts" }
+  }
+}
