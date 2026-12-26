@@ -61,6 +61,9 @@ describe("filter", () => {
     f.observe(ev("bot1", said("q", "確かめます")), names, all);
     f.observe(ev("bot1", quiet), names, all);
     expect(f.observe(ev("bot1", completed("q")), names, all)).toBeUndefined();
+    // 報告の後に一言添えて、黙って終えたとき
+    f.observe(ev("bot1", { ...quiet, runId: "q1", message: { ...quiet.message, parts: [{ type: "text", text: "報告しました" }], meta: { quiet: true } } }), names, all);
+    expect(f.observe(ev("bot1", completed("q1")), names, all)).toBeUndefined();
     // 途中からつないだとき
     f.observe(ev("bot1", { ...quiet, runId: "q2" }), names, all);
     expect(f.observe(ev("bot1", completed("q2")), names, all)).toBeUndefined();

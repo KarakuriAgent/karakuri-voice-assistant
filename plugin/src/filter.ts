@@ -68,7 +68,7 @@ export class BotEventFilter {
 
     if (e.type === "message.completed") {
       if (e.message.role !== "assistant") return undefined;
-      if (e.message.meta?.silent) {
+      if (e.message.meta?.silent || e.message.meta?.quiet) {
         this.runs.delete(e.runId);
         return undefined;
       }
