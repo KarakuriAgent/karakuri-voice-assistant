@@ -21,11 +21,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import app.karakuri.voiceassistant.HermesVoiceApplication
 import app.karakuri.voiceassistant.data.AgentTriggerSlot
 import app.karakuri.voiceassistant.ui.assistant.AssistantPillBar
 import app.karakuri.voiceassistant.voice.KarakuriApprovalDecision
 import app.karakuri.voiceassistant.voice.VoiceModeState
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /**
  * Handles android.intent.action.ASSIST (System Digital Assistant) and
@@ -53,6 +56,12 @@ class AssistantActivity : ComponentActivity() {
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        // Bot がスマホを操作するときは前を空ける。通話は続き、操作の後は AssistantService が画面を重ねて出す
+        lifecycleScope.launch {
+            AssistantSessionBridge.uiHidden.first { it }
+            finish()
+        }
 
         checkPermissionsAndLaunch()
     }

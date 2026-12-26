@@ -8,6 +8,7 @@ import android.webkit.CookieManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.karakuri.voiceassistant.HermesVoiceApplication
+import app.karakuri.voiceassistant.accessibility.AndroidToolSwitch
 import app.karakuri.voiceassistant.companion.CompanionConnectionState
 import app.karakuri.voiceassistant.companion.CompanionNotification
 import app.karakuri.voiceassistant.data.AgentTriggerSlot
@@ -485,6 +486,33 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             settingsRepo.clearEvenG2NotificationPackages()
         }
+    }
+
+    fun toggleAndroidToolPackage(packageName: String, enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setAndroidToolPackageEnabled(packageName, enabled) }
+    }
+
+    fun clearAndroidToolPackages() {
+        viewModelScope.launch { settingsRepo.clearAndroidToolPackages() }
+    }
+
+    fun updateAndroidShowPointer(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.updateAndroidShowPointer(enabled) }
+    }
+
+    private val _hasUnlockSecret = MutableStateFlow(app.unlockSecretStore.hasSecret)
+    val hasUnlockSecret: StateFlow<Boolean> = _hasUnlockSecret.asStateFlow()
+
+    /** 空なら消す */
+    fun saveUnlockSecret(secret: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { app.unlockSecretStore.save(secret) }
+            _hasUnlockSecret.value = app.unlockSecretStore.hasSecret
+        }
+    }
+
+    fun setAndroidToolSwitches(switches: Set<AndroidToolSwitch>, enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setAndroidToolSwitches(switches, enabled) }
     }
 
     fun loadInstalledApps() {

@@ -2,6 +2,7 @@
 // - 通話で話した分は、その場で聞いているので届けない
 // - 自分で送った分（画面から）は、設定でオンにしたときだけ届ける
 // - Bot が自分から動いた分（予定・購読・ほかの Bot・外部の窓口）は、終わったら届ける
+// - 知らせることがなく黙って終えた分（[SILENT]）は、途中の文も含めて届けない
 // - 承認待ちは、すぐに緊急で届ける
 
 import type { ServerEvent } from "@karakuri/plugin-sdk";
@@ -67,6 +68,10 @@ export class BotEventFilter {
 
     if (e.type === "message.completed") {
       if (e.message.role !== "assistant") return undefined;
+      if (e.message.meta?.silent) {
+        this.runs.delete(e.runId);
+        return undefined;
+      }
       const texts = e.message.parts
         .map((p) => (p.type === "text" ? p.text.trim() : ""))
         .filter((t) => t);

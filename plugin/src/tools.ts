@@ -48,6 +48,23 @@ const text = (v: unknown, isError = false): ToolResult => ({
   ...(isError ? { isError: true } : {}),
 });
 
+/**
+ * アプリの道具の結果 `{ ok, text, summary, image: { mimeType, data } }` を、Bot に渡す形にする。
+ * text はそのまま渡す（JSON にすると、改行や引用符の分だけ長くなる）。summary は端末の記録用なので渡さない。
+ * ok: false は失敗として返す（同じ失敗の繰り返しを、karakuri が止められるように）
+ */
+export function appToolResult(raw: unknown): ToolResult {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return text(raw ?? null);
+  const r = raw as { ok?: unknown; text?: unknown; error?: unknown; image?: { mimeType?: unknown; data?: unknown } | null };
+  const failed = r.ok === false;
+  const content: ToolResult["content"] = [];
+  if (typeof r.text === "string" && r.text) content.push({ type: "text", text: r.text });
+  const { mimeType, data } = r.image ?? {};
+  if (typeof mimeType === "string" && mimeType && typeof data === "string" && data) content.push({ type: "image", mimeType, data });
+  if (!content.length) return text(failed && typeof r.error === "string" && r.error ? r.error : raw, failed);
+  return { content, ...(failed ? { isError: true } : {}) };
+}
+
 export function createToolDriver(deps: {
   hub: () => NodeHub | undefined;
   queue: () => NotificationQueue | undefined;
@@ -114,7 +131,7 @@ export function createToolDriver(deps: {
             });
           }
           default:
-            return text(await hub.invokeTool(tool, a, ctx.agentId, ctx.signal));
+            return appToolResult(await hub.invokeTool(tool, a, ctx.agentId, ctx.signal));
         }
       } catch (e) {
         return text(e instanceof Error ? e.message : String(e), true);

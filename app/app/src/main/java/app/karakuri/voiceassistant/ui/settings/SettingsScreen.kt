@@ -119,6 +119,7 @@ private val AccentError = Color(0xFFEF4444)
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     onOpenNotificationAppPicker: () -> Unit = {},
+    onOpenAndroidToolAppPicker: () -> Unit = {},
     onOpenEvenG2DisplaySettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -136,6 +137,7 @@ fun SettingsScreen(
     val companionState by viewModel.companionState.collectAsState()
     val recentBotHistory by viewModel.recentBotHistory.collectAsState()
     val toolAuditLog by viewModel.toolAuditLog.collectAsState()
+    val hasUnlockSecret by viewModel.hasUnlockSecret.collectAsState()
 
     var serverUrlDraft by remember(settings.serverUrl) { mutableStateOf(settings.serverUrl) }
     var selectedPresetSlot by remember { mutableStateOf(AgentTriggerSlot.VOICE_COMMAND) }
@@ -1518,7 +1520,7 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Android ツールを Bot に渡す", color = Color.White, fontSize = 13.sp)
-                        Text("アプリの Android ツールを、Karakuri のプラグイン経由で Bot が使えるようにします（今はまだツールがありません。スマホへの知らせ・端末の状態は、オフでもプラグインが Bot に渡します）", color = Color(0x88FFFFFF), fontSize = 11.sp)
+                        Text("Bot が、このスマホの画面と通知を読み、アプリを操作できるようにします（スマホへの知らせ・端末の状態は、オフでもプラグインが Bot に渡します）", color = Color(0x88FFFFFF), fontSize = 11.sp)
                     }
                     Switch(
                         checked = settings.companionToolsEnabled,
@@ -1542,6 +1544,15 @@ fun SettingsScreen(
                             onCheckedChange = { viewModel.updateCompanionAllowTier2Tools(it) },
                         )
                     }
+                    AndroidToolsSection(
+                        settings = settings,
+                        refreshKey = permissionRefreshKey,
+                        onOpenAppPicker = onOpenAndroidToolAppPicker,
+                        onSwitch = viewModel::setAndroidToolSwitches,
+                        onShowPointer = viewModel::updateAndroidShowPointer,
+                        hasUnlockSecret = hasUnlockSecret,
+                        onSaveUnlockSecret = viewModel::saveUnlockSecret,
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))

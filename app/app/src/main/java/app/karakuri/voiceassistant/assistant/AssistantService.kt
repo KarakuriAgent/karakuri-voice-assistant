@@ -7,13 +7,14 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
-import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.compose.runtime.collectAsState
@@ -45,12 +46,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Shared live session state so lockscreen AssistantActivity can render the exact same
@@ -72,12 +76,41 @@ object AssistantSessionBridge {
     var activeSessionId: String? = null
         internal set
 
+    private val _uiHidden = MutableStateFlow(false)
+
+    /** Bot がスマホを操作している間は true。通話は続け、画面だけを隠す */
+    val uiHidden: StateFlow<Boolean> = _uiHidden.asStateFlow()
+
+    /** ロック画面から始めた通話で、[AssistantActivity] が画面を出しているか */
+    @Volatile
+    internal var shownInActivity = false
+
+    /** 通話の画面が消えるまで待つ */
+    suspend fun hideUi() {
+        if (!_isRunning.value) return
+        // 隠す処理と同じメインスレッドで待ち、必ず隠した後に進む
+        withContext(Dispatchers.Main) {
+            val waitMs = if (shownInActivity) ACTIVITY_HIDE_WAIT_MS else OVERLAY_HIDE_WAIT_MS
+            _uiHidden.value = true
+            delay(waitMs)
+        }
+    }
+
+    fun showUi() {
+        _uiHidden.value = false
+    }
+
     internal fun setRunning(running: Boolean) {
         _isRunning.value = running
         if (!running) {
             activeSessionId = null
+            _uiHidden.value = false
+            shownInActivity = false
         }
     }
+
+    private const val OVERLAY_HIDE_WAIT_MS = 150L
+    private const val ACTIVITY_HIDE_WAIT_MS = 600L
 }
 
 class AssistantService : LifecycleService(), SavedStateRegistryOwner {
@@ -89,12 +122,13 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var windowManager: WindowManager? = null
-    private var overlayWrapper: TouchPassthroughFrameLayout? = null
+    private var overlayWrapper: FrameLayout? = null
     private var overlayParams: WindowManager.LayoutParams? = null
     private val isAtTopState = mutableStateOf(false)
 
     private lateinit var controller: VoiceAssistantController
     private var renderInActivity = false
+    private var movedFromActivity = false
 
     @Volatile
     private var launchedFromVoiceCommand = false
@@ -118,6 +152,14 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
             onSessionFinished = { shutdown() },
         )
         AssistantSessionBridge.controller = controller
+
+        serviceScope.launch {
+            AssistantSessionBridge.uiHidden.collectLatest { hidden ->
+                // 続けて操作するときに、出たり消えたりしないようにする
+                if (!hidden) delay(UI_RETURN_DELAY_MS)
+                applyUiHidden(hidden)
+            }
+        }
 
         // 承認待ちが変わるたびに承認通知を出し直す（画面が消えている・ロック中でも答えられるように）
         serviceScope.launch {
@@ -150,6 +192,7 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
         }
 
         renderInActivity = intent?.getBooleanExtra(EXTRA_RENDER_IN_ACTIVITY, false) ?: false
+        AssistantSessionBridge.shownInActivity = renderInActivity
 
         ensureNotificationChannel()
         val notification = buildForegroundNotification()
@@ -208,15 +251,69 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
         return START_NOT_STICKY
     }
 
+    /** 通話の画面を隠す・戻す。[AssistantActivity] は隠すときに自分で閉じるので、戻すときは重ねる窓で出す */
+    private suspend fun applyUiHidden(hidden: Boolean) {
+        if (hidden) {
+            if (renderInActivity) {
+                renderInActivity = false
+                AssistantSessionBridge.shownInActivity = false
+                movedFromActivity = true
+            }
+            setOverlayShown(false)
+            return
+        }
+        setOverlayShown(true)
+        if (movedFromActivity) {
+            // ここで次の操作が始まると取り消されるので、読み終えてから印を消す
+            val atTop = (application as HermesVoiceApplication).settingsRepository.getSettings().overlayAtTop
+            movedFromActivity = false
+            if (AssistantSessionBridge.isRunning.value && !renderInActivity && overlayWrapper == null &&
+                Settings.canDrawOverlays(this)
+            ) {
+                isAtTopState.value = atTop
+                addOverlayWindow(atTop)
+            }
+        }
+    }
+
+    /** 隠している間は、窓がタッチを受けないようにもする */
+    private fun setOverlayShown(shown: Boolean) {
+        val wrapper = overlayWrapper ?: return
+        val lp = overlayParams ?: return
+        wrapper.visibility = if (shown) View.VISIBLE else View.INVISIBLE
+        lp.flags = if (shown) {
+            lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        } else {
+            lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        runCatching { windowManager?.updateViewLayout(wrapper, lp) }
+    }
+
+    private fun overlayMarginPx(): Int = (OVERLAY_MARGIN_DP * resources.displayMetrics.density).toInt()
+
+    private fun overlayWidthPx(wm: WindowManager): Int =
+        wm.maximumWindowMetrics.bounds.width() - overlayMarginPx() * 2
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val wrapper = overlayWrapper ?: return
+        val lp = overlayParams ?: return
+        val wm = windowManager ?: return
+        lp.width = overlayWidthPx(wm)
+        lp.y = overlayMarginPx()
+        runCatching { wm.updateViewLayout(wrapper, lp) }
+    }
+
+    /**
+     * 窓は、見えているバーと同じ大きさにする。透明な部分があると、タッチを無視しても
+     * 後ろのアプリには渡らず、そこが押せなくなる。余白は窓の位置で空ける。
+     */
     private fun addOverlayWindow(atTop: Boolean) {
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         windowManager = wm
-        val density = resources.displayMetrics.density
-        val heightPx = (350 * density).toInt()
-
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            heightPx,
+            overlayWidthPx(wm),
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -224,11 +321,12 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = if (atTop) Gravity.TOP else Gravity.BOTTOM
+            gravity = overlayGravity(atTop)
+            y = overlayMarginPx()
         }
         overlayParams = lp
 
-        val wrapper = TouchPassthroughFrameLayout(this).apply {
+        val wrapper = FrameLayout(this).apply {
             setViewTreeLifecycleOwner(this@AssistantService)
             setViewTreeSavedStateRegistryOwner(this@AssistantService)
         }
@@ -247,29 +345,28 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
                     onInterrupt = { controller.interrupt() },
                     onTogglePosition = { toggleOverlayPosition() },
                     onClose = { controller.stopAndShutdown() },
-                    onBoundsChanged = { top, bottom ->
-                        wrapper.contentTop = top
-                        wrapper.contentBottom = bottom
-                    },
+                    fillsWindow = true,
                     onApprovalDecision = { id, decision -> controller.decideApproval(id, decision) },
                 )
             }
         }
 
-        val childLp = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            if (atTop) Gravity.TOP else Gravity.BOTTOM,
+        wrapper.addView(
+            composeView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT),
         )
-        wrapper.addView(composeView, childLp)
 
         runCatching {
             wm.addView(wrapper, lp)
             overlayWrapper = wrapper
+            if (AssistantSessionBridge.uiHidden.value) setOverlayShown(false)
         }.onFailure { err ->
             Log.e(TAG, "Failed to attach overlay window", err)
         }
     }
+
+    private fun overlayGravity(atTop: Boolean): Int =
+        (if (atTop) Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL
 
     private fun toggleOverlayPosition() {
         val nextTop = !isAtTopState.value
@@ -277,12 +374,7 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
         val lp = overlayParams ?: return
         val wrapper = overlayWrapper ?: return
         val wm = windowManager ?: return
-        lp.gravity = if (nextTop) Gravity.TOP else Gravity.BOTTOM
-        val child = wrapper.getChildAt(0)
-        (child?.layoutParams as? FrameLayout.LayoutParams)?.let { childLp ->
-            childLp.gravity = if (nextTop) Gravity.TOP else Gravity.BOTTOM
-            child.layoutParams = childLp
-        }
+        lp.gravity = overlayGravity(nextTop)
         runCatching { wm.updateViewLayout(wrapper, lp) }
         serviceScope.launch {
             (application as HermesVoiceApplication).settingsRepository.updateOverlayAtTop(nextTop)
@@ -457,30 +549,10 @@ class AssistantService : LifecycleService(), SavedStateRegistryOwner {
             .build()
     }
 
-    /**
-     * ClawDroid touch pass-through wrapper: ignores touches outside the pill bounds so
-     * underlying apps remain interactive.
-     */
-    private class TouchPassthroughFrameLayout(context: Context) : FrameLayout(context) {
-        @Volatile
-        var contentTop: Float = 0f
-
-        @Volatile
-        var contentBottom: Float = 0f
-
-        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-            if (ev.action == MotionEvent.ACTION_DOWN) {
-                val y = ev.y
-                if (contentBottom > contentTop && (y < contentTop || y > contentBottom)) {
-                    return false
-                }
-            }
-            return super.dispatchTouchEvent(ev)
-        }
-    }
-
     companion object {
         private const val TAG = "AssistantService"
+        private const val UI_RETURN_DELAY_MS = 700L
+        private const val OVERLAY_MARGIN_DP = 10
         private const val CHANNEL_ID = "hermes_voice_assistant"
         private const val NOTIFICATION_ID = 2001
         private const val APPROVAL_CHANNEL_ID = "karakuri_voice_approval"

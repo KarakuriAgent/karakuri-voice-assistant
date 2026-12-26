@@ -7,7 +7,8 @@ import { WebSocketServer, type WebSocket } from "ws";
 import type { NodeHub } from "./hub.js";
 
 export const KEY_HEADER = "x-voice-assistant-key";
-const MAX_MESSAGE_BYTES = 1024 * 1024;
+/** 画面を撮った画像（長い辺 1280 px の JPEG を base64 にしたもの）が入る大きさ */
+const MAX_MESSAGE_BYTES = 8 * 1024 * 1024;
 const PING_INTERVAL_MS = 30_000;
 
 export interface Link {

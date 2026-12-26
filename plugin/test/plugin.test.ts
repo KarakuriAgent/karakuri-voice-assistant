@@ -10,7 +10,7 @@ import { KEY_HEADER, openLink } from "../src/link.js";
 import { NotificationQueue } from "../src/queue.js";
 import { ConfigStore, settingsPage } from "../src/settings.js";
 import { cleanForSpeech } from "../src/speech.js";
-import { createToolDriver } from "../src/tools.js";
+import { appToolResult, createToolDriver } from "../src/tools.js";
 
 const silent = { info() {}, warn() {} };
 const names = new Map([
@@ -52,6 +52,18 @@ describe("filter", () => {
     f.observe(ev("bot1", started("u2")), names, all);
     f.observe(ev("bot1", said("u2", "画面の返事")), names, all);
     expect(f.observe(ev("bot1", completed("u2")), names, { ...all, forwardPcReplies: true })).toMatchObject({ text: "画面の返事" });
+  });
+
+  it("forwards nothing from a run that ended in silence, not even what it said on the way", () => {
+    const f = new BotEventFilter();
+    const quiet = { type: "message.completed", runId: "q", message: { role: "assistant", parts: [{ type: "text", text: "[SILENT]" }], meta: { silent: true } } };
+    f.observe(ev("bot1", started("q", { author: { type: "event", name: "予定" } })), names, all);
+    f.observe(ev("bot1", said("q", "確かめます")), names, all);
+    f.observe(ev("bot1", quiet), names, all);
+    expect(f.observe(ev("bot1", completed("q")), names, all)).toBeUndefined();
+    // 途中からつないだとき
+    f.observe(ev("bot1", { ...quiet, runId: "q2" }), names, all);
+    expect(f.observe(ev("bot1", completed("q2")), names, all)).toBeUndefined();
   });
 
   it("only watches the chosen Bots, and Bots only", () => {
@@ -145,6 +157,16 @@ describe("hub and link", () => {
       const r = await driver.execute({} as never, "android_battery", { detail: true }, ctx);
       expect(JSON.parse((r.content[0] as { text: string }).text)).toEqual({ ok: true, level: 80, args: { detail: true } });
 
+      // 画面を撮った画像くらいの大きさでも切れない
+      const data = "A".repeat(2 * 1024 * 1024);
+      ws.removeAllListeners("message");
+      ws.on("message", (d) => {
+        const m = JSON.parse(d.toString());
+        if (m.method === "tool.invoke") ws.send(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { ok: true, image: { mimeType: "image/jpeg", data } } }));
+      });
+      const shot = await driver.execute({} as never, "android_battery", {}, ctx);
+      expect(shot.content).toEqual([{ type: "image", mimeType: "image/jpeg", data }]);
+
       const n = await driver.execute({} as never, "mobile_notify", { message: "買い物" }, ctx);
       expect(JSON.parse((n.content[0] as { text: string }).text)).toMatchObject({ ok: true, delivered: 1 });
       expect(hub.recentlyNotified("bot1", "s1")).toBe(true);
@@ -152,6 +174,34 @@ describe("hub and link", () => {
     } finally {
       await link.close();
     }
+  });
+
+  it("replaces the app's tools when it registers again, and keeps them while it is away", () => {
+    const appNames = (h = hub) => h.appTools().map((t) => t.name);
+    const register = (params: object) => {
+      const id = hub.attach(() => {});
+      hub.handle(id, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "node.register", params }));
+      hub.detach(id);
+    };
+    register({ tools: [{ name: "android_old" }, { name: "android_keep" }] });
+    expect(appNames()).toEqual(["android_old", "android_keep"]);
+    register({ tools: [{ name: "android_keep" }] });
+    expect(appNames()).toEqual(["android_keep"]);
+    expect(appNames(new NodeHub({ queue, logger: silent }))).toEqual(["android_keep"]);
+    register({});
+    expect(appNames()).toEqual(["android_keep"]);
+    register({ tools: [] });
+    expect(appNames()).toEqual([]);
+  });
+
+  it("passes text and images from the app through, and failures as errors", () => {
+    const screen = '画面 s1｜LINE\n[s1-1] ボタン「送信」';
+    expect(appToolResult({ ok: true, text: screen, summary: "x" })).toEqual({ content: [{ type: "text", text: screen }] });
+    expect(appToolResult({ ok: false, text: "だめ" })).toEqual({ content: [{ type: "text", text: "だめ" }], isError: true });
+    expect(appToolResult({ ok: false, error: "x" })).toEqual({ content: [{ type: "text", text: "x" }], isError: true });
+    expect(appToolResult({ ok: true, text: "s2", image: { mimeType: "image/jpeg", data: "QUJD" } }).content[1]).toEqual({ type: "image", mimeType: "image/jpeg", data: "QUJD" });
+    const plain = appToolResult({ ok: true, battery: 88 });
+    expect(JSON.parse((plain.content[0] as { text: string }).text)).toEqual({ ok: true, battery: 88 });
   });
 
   it("fails a tool when no app offers it", async () => {
@@ -165,7 +215,7 @@ describe("settings", () => {
     const kv = { get: async (k: string) => data.get(k), set: async (k: string, v: unknown) => void data.set(k, v), delete: async () => true, list: async () => [] } as never;
     const cfg = new ConfigStore(kv);
     await cfg.load();
-    const page = settingsPage(cfg, { bots: async () => [{ id: "bot1", name: "ハル" }], connected: () => 0 });
+    const page = settingsPage(cfg, { bots: async () => [{ id: "bot1", name: "ハル", allowed: true }], connected: () => 0 });
     await page.action!({ action: "bot:bot1", value: true });
     await page.action!({ action: "forwardPcReplies", value: true });
     expect(data.get("config")).toEqual({ bots: ["bot1"], forwardPcReplies: true });

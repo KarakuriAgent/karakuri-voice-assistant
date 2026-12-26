@@ -185,9 +185,10 @@ export class NodeHub {
           if (spec) tools.set(spec.name, spec);
         }
         node.tools = tools;
-        if (tools.size > 0) {
-          for (const spec of tools.values()) this.cachedTools.set(spec.name, spec);
-          this.o.queue.setMeta(CACHED_TOOLS_KEY, JSON.stringify([...this.cachedTools.values()]));
+        // 足すのではなく置き換える。アプリからなくなった道具を残さないため。tools がなければ、前の一覧のまま
+        if (Array.isArray(params.tools)) {
+          this.cachedTools = new Map(tools);
+          this.o.queue.setMeta(CACHED_TOOLS_KEY, JSON.stringify([...tools.values()]));
         }
         const lastAck = Number(params.last_ack_event_id ?? 0) || 0;
         this.o.logger.info("app registered", { conn: id, tools: tools.size, lastAck });
@@ -283,7 +284,7 @@ export class NodeHub {
       const timer = setTimeout(() => {
         done();
         cancel();
-        reject(new Error(`アプリの道具「${tool}」が時間内に終わりませんでした（${Math.round(timeoutMs / 1000)} 秒）`));
+        reject(new Error(`アプリの道具「${tool}」が時間内に終わりませんでした（${Math.round(timeoutMs / 1000)} 秒）。操作された可能性があります。画面を確かめずに、やり直さないでください`));
       }, timeoutMs + 1000);
       const onAbort = () => {
         done();
