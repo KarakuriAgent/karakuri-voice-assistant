@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import type { ServerEvent } from "@karakuri/plugin-sdk";
 import { BotEventFilter } from "../src/filter.js";
@@ -11,6 +11,7 @@ import { NotificationQueue } from "../src/queue.js";
 import { ConfigStore, settingsPage } from "../src/settings.js";
 import { cleanForSpeech } from "../src/speech.js";
 import { appToolResult, createToolDriver } from "../src/tools.js";
+import { Unseen } from "../src/unseen.js";
 
 const silent = { info() {}, warn() {} };
 const names = new Map([
@@ -36,7 +37,7 @@ describe("filter", () => {
     expect(f.observe(ev("bot1", started("r1", { author: { type: "event", name: "予定" } })), names, all)).toBeUndefined();
     expect(f.observe(ev("bot1", said("r1", "途中")), names, all)).toBeUndefined();
     expect(f.observe(ev("bot1", said("r1", "終わりました")), names, all)).toBeUndefined();
-    expect(f.observe(ev("bot1", completed("r1")), names, all)).toMatchObject({ botId: "bot1", botName: "ハル", text: "終わりました", priority: "normal" });
+    expect(f.observe(ev("bot1", completed("r1")), names, all)).toMatchObject({ id: "r1", botId: "bot1", botName: "ハル", text: "終わりました", priority: "normal" });
   });
 
   it("skips voice turns, and the user's own turns unless asked", () => {
@@ -72,10 +73,34 @@ describe("filter", () => {
   it("only watches the chosen Bots, and Bots only", () => {
     const f = new BotEventFilter();
     const only2 = { bots: new Set(["bot2"]), forwardPcReplies: false };
-    const approval = { type: "approval.requested", runId: "r", approval: { tool: "command_run", sessionId: "s9" } };
+    const approval = { type: "approval.requested", runId: "r", approval: { id: "ap1", tool: "command_run", sessionId: "s9" } };
     expect(f.observe(ev("bot1", approval), names, only2)).toBeUndefined();
     expect(f.observe(ev("chat", approval), names, all)).toBeUndefined();
-    expect(f.observe(ev("bot2", approval), names, only2)).toMatchObject({ priority: "urgent", sessionId: "s9", text: "「command_run」の実行承認を待っています。" });
+    expect(f.observe(ev("bot2", approval), names, only2)).toMatchObject({ id: "ap1", priority: "urgent", sessionId: "s9", text: "「command_run」の実行承認を待っています。" });
+  });
+});
+
+describe("unseen", () => {
+  afterEach(() => void vi.useRealTimers());
+
+  it("waits, then leaves out what was seen on a screen or already decided", () => {
+    vi.useFakeTimers();
+    const seen = new Set<string>();
+    const sent: string[] = [];
+    const u = new Unseen({ seen: (id) => seen.has(id), publish: (m) => void sent.push(m.id) });
+    const add = (id: string) => u.add({ id, botId: "bot1", botName: "ハル", sessionId: "s1", title: "ハル", text: "返事", priority: "normal", source: "bot_chat" });
+    for (const id of ["a", "b", "c"]) add(id);
+    vi.advanceTimersByTime(4_000);
+    expect(sent).toEqual([]);
+    seen.add("a");
+    u.drop("c");
+    vi.advanceTimersByTime(2_000);
+    expect(sent).toEqual(["b"]);
+    // 止まるときは、見ていない分だけをすぐに置く
+    for (const id of ["a", "d"]) add(id);
+    u.flush();
+    vi.advanceTimersByTime(10_000);
+    expect(sent).toEqual(["b", "d"]);
   });
 });
 

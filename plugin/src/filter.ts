@@ -3,11 +3,14 @@
 // - 自分で送った分（画面から）は、設定でオンにしたときだけ届ける
 // - Bot が自分から動いた分（予定・購読・ほかの Bot・外部の窓口）は、終わったら届ける
 // - 知らせることがなく黙って終えた分（[SILENT]）は、途中の文も含めて届けない
-// - 承認待ちは、すぐに緊急で届ける
+// - 承認待ちは、緊急で届ける
+// 画面で見ている分は、この後で unseen.ts が除く
 
 import type { ServerEvent } from "@karakuri/plugin-sdk";
 
 export interface Matched {
+  /** 実行か承認の ID */
+  id: string;
   botId: string;
   botName: string;
   sessionId: string;
@@ -47,6 +50,7 @@ export class BotEventFilter {
     if (e.type === "approval.requested") {
       const tool = e.approval.tool || "ツール";
       return {
+        id: e.approval.id,
         botId,
         botName,
         sessionId: e.approval.sessionId || ev.sessionId,
@@ -96,7 +100,7 @@ export class BotEventFilter {
       this.runs.delete(e.runId);
       if (!run || !run.latestText.trim() || run.isVoice) return undefined;
       if (run.isManualUser && !opts.forwardPcReplies) return undefined;
-      return { botId, botName, sessionId: run.sessionId, title: botName, text: run.latestText.trim(), priority: "normal", source: "bot_chat" };
+      return { id: e.runId, botId, botName, sessionId: run.sessionId, title: botName, text: run.latestText.trim(), priority: "normal", source: "bot_chat" };
     }
 
     return undefined;

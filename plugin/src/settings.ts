@@ -62,7 +62,7 @@ export function settingsPage(
           ...bots.map((b): UiBlock => ({ type: "toggle", label: b.name, value: !all && c.bots.includes(b.id), action: `bot:${b.id}` })),
         ] },
         { type: "card", title: "届けるもの", blocks: [
-          { type: "toggle", label: "自分で送った分の返信も届ける", value: c.forwardPcReplies, action: "forwardPcReplies" },
+          { type: "toggle", label: "自分で送った分の返信も届ける（画面で見ているときは届けない）", value: c.forwardPcReplies, action: "forwardPcReplies" },
           { type: "text", style: "muted", text: "読み上げる長さ・イヤホンでの読み上げ・Even G2 への表示は、アプリの設定で決めます。" },
         ] },
       ];

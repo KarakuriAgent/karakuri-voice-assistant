@@ -10,6 +10,7 @@ import { openLink, type Link } from "./link.js";
 import { NotificationQueue } from "./queue.js";
 import { ConfigStore, settingsPage } from "./settings.js";
 import { createToolDriver } from "./tools.js";
+import { Unseen } from "./unseen.js";
 
 const BOTS_TTL_MS = 60_000;
 /** 部品で作る設定タブのページ ID（SDK の SETTINGS_PAGE_ID）。SDK は型だけを使い、依存に入れない */
@@ -19,6 +20,7 @@ let queue: NotificationQueue | undefined;
 let hub: NodeHub | undefined;
 let link: Link | undefined;
 let unsubscribe: (() => void) | undefined;
+let unseen: Unseen | undefined;
 let runtime: PluginRuntime | undefined;
 let bots: { at: number; list: PluginBotSummary[] } | undefined;
 let config: ConfigStore | undefined;
@@ -64,8 +66,20 @@ const plugin: KarakuriPlugin = {
     await cfg.load();
     link = await openLink(h, rt.logger);
     const filter = new BotEventFilter();
+    const waiting = new Unseen({
+      seen: (id) => rt.events.seen?.(id) ?? false, // 古い karakuri にはない
+      publish: (m) => {
+        try {
+          h.publish({ body: m.text, profile: m.botId, profileLabel: m.botName, sessionId: m.sessionId, source: m.source, title: m.title, priority: m.priority });
+        } catch (e) {
+          rt.logger.warn("notify failed", { error: String(e) });
+        }
+      },
+    });
+    unseen = waiting;
     unsubscribe = rt.events.subscribe(async (ev) => {
       if (!("sessionId" in ev) || !ev.agentId) return;
+      if (ev.event.type === "approval.resolved") return waiting.drop(ev.event.approval.id);
       try {
         let names = new Map((await listBots()).map((b) => [b.id, b.name] as const));
         // 新しくできた Bot
@@ -75,7 +89,7 @@ const plugin: KarakuriPlugin = {
         if (!m) return;
         // Bot が mobile_notify で知らせたばかりなら、同じ返信を重ねない
         if (m.source === "bot_chat" && h.recentlyNotified(m.botId, m.sessionId)) return;
-        h.publish({ body: m.text, profile: m.botId, profileLabel: m.botName, sessionId: m.sessionId, source: m.source, title: m.title, priority: m.priority });
+        waiting.add(m);
       } catch (e) {
         logger?.warn("notify failed", { error: String(e) });
       }
@@ -86,6 +100,8 @@ const plugin: KarakuriPlugin = {
   async stop() {
     unsubscribe?.();
     unsubscribe = undefined;
+    unseen?.flush();
+    unseen = undefined;
     await link?.close();
     link = undefined;
     queue?.close();
